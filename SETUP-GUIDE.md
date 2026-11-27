@@ -1,0 +1,73 @@
+# Wanderlist setup guide
+
+Four parts, about 20 minutes in total. Do them in order.
+
+---
+
+## Part 1: Set up the database (Supabase)
+
+1. Open **supabase.com/dashboard** and click your **wanderlist** project.
+2. In the left menu, click **SQL Editor**, then **New query**.
+3. Open the file `supabase/setup.sql` from this folder (right-click, then **Open with → Notepad**).
+   Select everything (Ctrl+A), copy (Ctrl+C), and paste it into the Supabase query box (Ctrl+V).
+4. Click **Run**. You should see **"Success. No rows returned"**.
+
+## Part 2: Lock the door and create your two logins
+
+**Turn off public sign-ups** (so nobody else can make an account):
+
+1. Left menu: **Authentication → Sign In / Providers** (on some screens it's under **Settings**).
+2. Turn **off** "Allow new users to sign up". Click **Save**.
+
+**Create the two logins:**
+
+1. Left menu: **Authentication → Users**.
+2. Click **Add user → Create new user**.
+3. Type Jacques's email and a password. Tick **Auto Confirm User**. Click **Create user**.
+4. Do the same for Esté.
+
+Choose the passwords yourselves; nobody else needs to know them.
+
+## Part 3: Put the app online (GitHub)
+
+1. Go to **github.com** and sign in as **Perd7**.
+2. Top right, click **+** then **New repository**.
+   - Repository name: `wanderlist`
+   - Choose **Public** (needed for free hosting; your lists and photos stay private in Supabase).
+   - Click **Create repository**.
+3. On the next page, click the link **"uploading an existing file"**.
+4. Open the **Website** folder on your Desktop, select **everything inside it** (Ctrl+A),
+   and drag it onto the GitHub page. Wait until all files are listed, then click **Commit changes**.
+5. Click **Settings** (top of the repository) → **Pages** (left menu).
+   Under **Branch**, choose **main** and **/ (root)**, then click **Save**.
+6. Wait 1 to 2 minutes. Your app is now at:
+   **https://perd7.github.io/wanderlist/**
+
+**Start the keep-awake job once** (it then runs every 3 days on its own):
+
+1. In the repository, click **Actions**.
+2. Click **Keep Wanderlist awake** on the left, then **Run workflow → Run workflow**.
+3. After a minute it should show a green tick.
+
+## Part 4: Put it on your iPhones
+
+On each iPhone:
+
+1. Open **Safari** (it must be Safari) and go to **https://perd7.github.io/wanderlist/**
+2. Tap the **Share** button (square with an arrow), then **Add to Home Screen**, then **Add**.
+3. Open **Wanderlist** from the home screen and sign in with your email and password.
+4. Type your first name when asked.
+5. When it offers **Face ID**, tap **Turn on Face ID**.
+
+Always open it from the home-screen icon, not from Safari, so you stay signed in.
+
+---
+
+## Good to know
+
+- **Try it without signing in:** add `?demo` to the address
+  (https://perd7.github.io/wanderlist/?demo). The demo uses sample data and saves nothing.
+- **Changing the price symbol** (for example to R): open `js/config.js`, change `'$'` to `'R'`,
+  and upload that file to GitHub again.
+- **If Supabase ever emails you that the project is paused:** open the dashboard and click
+  **Restore project**. Nothing is lost. (The keep-awake job should stop this from happening.)
