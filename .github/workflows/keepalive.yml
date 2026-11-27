@@ -1,0 +1,29 @@
+# Keeps the free Supabase database from going to sleep.
+# Runs automatically every 3 days. You never need to touch it.
+name: Keep Wanderlist awake
+
+on:
+  schedule:
+    - cron: "17 6 */3 * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping the database
+        run: |
+          curl --fail --silent --show-error --retry 3 --retry-delay 10 \
+            -X POST "https://alnubifwlhztptuyjccz.supabase.co/rest/v1/rpc/keepalive" \
+            -H "apikey: sb_publishable_N5QCHR6PVJNcDRO5M3AvzA_qfvKp-KD" \
+            -H "Content-Type: application/json" \
+            -d '{}'
+
+      # GitHub switches off scheduled jobs after 60 quiet days; this keeps it switched on.
+      - name: Keep this schedule switched on
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keepalive.yml/enable"
