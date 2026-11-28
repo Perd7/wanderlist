@@ -74,10 +74,27 @@ class SupabaseBackend {
   }
 
   async savePlace(fields, id) {
-    if (id) {
-      return check(await this.sb.from('places').update(fields).eq('id', id).select().single());
+    const run = f => (id
+      ? this.sb.from('places').update(f).eq('id', id).select().single()
+      : this.sb.from('places').insert(f).select().single());
+    let res = await run(fields);
+    // If the database update for the place search hasn't been run yet, save without the new fields.
+    if (res.error && /website_url|maps_url|google_place_id|tips|google_rating/.test(res.error.message || '')) {
+      const { website_url, maps_url, google_place_id, tips, google_rating, google_rating_count, ...rest } = fields;
+      res = await run(rest);
     }
-    return check(await this.sb.from('places').insert(fields).select().single());
+    return check(res);
+  }
+
+  // Asks the "find-menu" helper in Supabase for a working menu link. Returns null if none found.
+  async findMenu(website) {
+    try {
+      const { data, error } = await this.sb.functions.invoke('find-menu', { body: { website } });
+      if (error) return null;
+      return (data && data.menu_url) || null;
+    } catch {
+      return null;
+    }
   }
 
   async removeFiles(paths) {
@@ -175,7 +192,7 @@ class DemoBackend {
     this.files = {};
     const place = (o) => ({
       id: uuid(), address: null, price_level: null, wish_note: null, done: false, me_too: false,
-      cover_path: null, menu_url: null, created_by: o.owner_id, updated_by: o.owner_id,
+      cover_path: null, menu_url: null, website_url: null, maps_url: null, google_place_id: null, tips: null, google_rating: null, google_rating_count: null, created_by: o.owner_id, updated_by: o.owner_id,
       created_at: daysAgo(o.age || 1), updated_at: daysAgo(o.age || 1), ...o,
     });
     const p1 = place({ owner_id: J, name: 'The Olive Tree', type: 'restaurant', address: '12 Long Street, Cape Town', price_level: 2, done: true, age: 40, updated_by: E, wish_note: 'Pieter said the lamb is amazing.' });
@@ -190,7 +207,7 @@ class DemoBackend {
     this.db = {
       profiles: [
         { id: J, display_name: 'Jacques', created_at: daysAgo(90) },
-        { id: E, display_name: 'Esté', created_at: daysAgo(90) },
+        { id: E, display_name: 'EstÃ©', created_at: daysAgo(90) },
       ],
       places: [p1, p2, p3, p4, p5, p6, p7],
       visits: [v1, v2],
@@ -235,7 +252,7 @@ class DemoBackend {
     const now = new Date().toISOString();
     const p = {
       id: uuid(), address: null, price_level: null, wish_note: null, done: false, me_too: false,
-      cover_path: null, menu_url: null, created_by: this.user.id, updated_by: this.user.id,
+      cover_path: null, menu_url: null, website_url: null, maps_url: null, google_place_id: null, tips: null, google_rating: null, google_rating_count: null, created_by: this.user.id, updated_by: this.user.id,
       created_at: now, updated_at: now, ...fields,
     };
     this.db.places.push(p);
@@ -306,6 +323,11 @@ class DemoBackend {
     const out = {};
     for (const p of paths) if (this.files[p]) out[p] = this.files[p];
     return out;
+  }
+  async findMenu() {
+    // The demo has no menu finder; real menu links are only looked up when signed in.
+    await new Promise(r => setTimeout(r, 600));
+    return null;
   }
 }
 

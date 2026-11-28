@@ -1,5 +1,5 @@
 // Lets Wanderlist open quickly and work offline (shows your last-loaded lists and photos).
-const VERSION = 'wanderlist-v1';
+const VERSION = 'wanderlist-v3';
 const SHELL = [
   './',
   'index.html',
@@ -11,6 +11,8 @@ const SHELL = [
   'js/icons.js',
   'js/images.js',
   'js/faceid.js',
+  'js/places.js',
+  'js/reviews.js',
   'icons/icon.svg',
   'icons/apple-touch-icon.png',
   'icons/icon-192.png',

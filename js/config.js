@@ -5,6 +5,9 @@
 export const SUPABASE_URL = 'https://alnubifwlhztptuyjccz.supabase.co';
 export const SUPABASE_KEY = 'sb_publishable_N5QCHR6PVJNcDRO5M3AvzA_qfvKp-KD';
 
+// Google place search. The key only works from the Wanderlist web address (set in Google Cloud).
+export const GOOGLE_PLACES_KEY = 'AIzaSyCfUusQQHJ9uQLzD01aQioZwFwWOPbIv9o';
+
 // Symbol used for the price level (e.g. '$' or 'R').
 export const CURRENCY = '$';
 

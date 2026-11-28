@@ -63,8 +63,55 @@ Always open it from the home-screen icon, not from Safari, so you stay signed in
 
 ---
 
+## Update 2: Google place search, menu finder and "What to look out for"
+
+What this adds: when you add a place, search for it by name and the app fills in the address,
+type, price, website, exact Google Maps link, a menu link (if it can find one), Google's star
+rating, and "What to look out for": the dishes Google reviewers recommend most.
+
+Do these in order.
+
+**A. Add the new fields to the database**
+
+1. Supabase → **SQL Editor** → **New query**.
+2. Open `supabase/update-2-place-search.sql` in Notepad, copy everything, paste it in, click **Run**.
+3. You should see "Success. No rows returned".
+
+**B. Add the menu finder**
+
+1. Supabase → left menu → **Edge Functions**.
+2. Click **Deploy a new function** → **Via Editor**.
+3. Name the function exactly: `find-menu`
+4. Delete the sample code in the editor. Open `supabase/functions/find-menu/index.ts` in Notepad,
+   copy everything, and paste it in.
+5. Click **Deploy function**.
+6. Open the function's **Settings** tab. Switch **"Verify JWT with legacy secret"** **off** and click
+   **Save changes**. (The menu finder checks that you're signed in by itself; the old setting would
+   block your sign-ins because this project uses Supabase's newer login keys.)
+
+**C. Upload the new app files to GitHub**
+
+1. Open your `wanderlist` repository on GitHub → **Add file** → **Upload files**.
+2. Select everything inside the Website folder (Ctrl+A) and drag it onto the page.
+   GitHub replaces the old files with the new ones.
+3. Click **Commit changes**.
+
+**D. Put a daily limit on Google (so it can never charge you)**
+
+1. Google Cloud → ☰ → **APIs & Services** → **Enabled APIs & services** → **Places API (New)**.
+2. Open the **Quotas** tab (it may be called **Quotas & System Limits**).
+3. For each row that ends in **"per day"**, tick it → **Edit** → set a limit of **200** → **Submit**.
+4. Optional: ☰ → **Billing** → **Budgets & alerts** → **Create budget** of **$1** to get an email
+   if anything is ever charged.
+
+---
+
 ## Good to know
 
+- **"What to look out for"** is worked out from the 5 reviews Google shares with apps (only the
+  4- and 5-star ones count). Tap **Refresh** on a place to check the latest reviews again. You can
+  also edit the text yourself under **Edit**.
+- **Places added before this update:** open the place → **Edit** → **Fill in from Google**.
 - **Try it without signing in:** add `?demo` to the address
   (https://perd7.github.io/wanderlist/?demo). The demo uses sample data and saves nothing.
 - **Changing the price symbol** (for example to R): open `js/config.js`, change `'$'` to `'R'`,

@@ -3,6 +3,7 @@ import { CURRENCY, WEIGHTS, RELOCK_AFTER_MINUTES } from './config.js';
 import { preparePhoto } from './images.js';
 import { faceIdAvailable, faceIdEnabledFor, enableFaceId, disableFaceId, unlockWithFaceId } from './faceid.js';
 import { createBackend, isDemo } from './backend.js';
+import { placesEnabled, newSession, searchPlaces, placeDetails } from './places.js';
 
 const app = document.getElementById('app');
 
@@ -161,7 +162,7 @@ function mapQuery(p) {
   return [p.name, p.address].filter(Boolean).join(', ');
 }
 const appleMapsUrl = p => `https://maps.apple.com/?q=${encodeURIComponent(mapQuery(p))}`;
-const googleMapsUrl = p => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery(p))}`;
+const googleMapsUrl = p => p.maps_url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery(p))}`;
 
 function shareText(p, st) {
   const lines = [`*${p.name}*`];
@@ -835,6 +836,24 @@ function ratingCard(st) {
     </section>`;
 }
 
+function tipsCard(p) {
+  const hasRating = p.google_rating != null && p.google_rating !== '';
+  if (!p.tips && !hasRating) return '';
+  const lines = String(p.tips || '').split('\n').map(s => s.trim()).filter(Boolean);
+  const [main, ...quotes] = lines;
+  const count = Number(p.google_rating_count) || 0;
+  return `
+    <section class="card tips-card">
+      <div class="card-head">
+        <h2>What to look out for</h2>
+        ${p.google_place_id && placesEnabled() ? `<button class="text-btn small" data-action="refresh-tips" data-id="${p.id}">Refresh</button>` : ''}
+      </div>
+      ${hasRating ? `<p class="g-rating">${starSolid(15)}<b>${fmt1(Number(p.google_rating))}</b><span>on Google${count ? ` · ${count.toLocaleString()} reviews` : ''}</span></p>` : ''}
+      ${main ? `<p class="tips-main">${esc(main)}</p>` : '<p class="hint">Nothing stood out in the Google reviews yet.</p>'}
+      ${quotes.map(q => `<blockquote class="tips-quote">${esc(q)}</blockquote>`).join('')}
+    </section>`;
+}
+
 function reviewBlock(r) {
   const s = reviewScore(r);
   const mine = r.author_id === state.user.id;
@@ -934,11 +953,14 @@ function renderPlace(p) {
         </div>
       </section>
 
+      ${tipsCard(p)}
+
       ${st ? ratingCard(st) : ''}
 
-      ${p.address || p.wish_note ? `
+      ${p.address || p.wish_note || p.website_url ? `
         <section class="card details">
           ${p.address ? `<button class="detail-row" data-action="maps" data-id="${p.id}">${icon('pin', 20)}<span>${esc(p.address)}</span>${icon('forward', 16, 'chev')}</button>` : ''}
+          ${p.website_url ? `<a class="detail-row" href="${esc(safeUrl(p.website_url))}" target="_blank" rel="noopener">${icon('world', 20)}<span>${esc(prettyUrl(p.website_url))}</span>${icon('external', 16, 'chev')}</a>` : ''}
           ${p.wish_note ? `<div class="detail-row note">${icon('edit', 20)}<span>${esc(p.wish_note)}</span></div>` : ''}
         </section>` : ''}
 
@@ -962,6 +984,167 @@ function renderPlace(p) {
 
 // ---------------------------------------------------------------- sheets: places
 
+// ---------------------------------------------------------------- Google place search
+
+function placeSearchHtml(isNew) {
+  if (!placesEnabled()) return '';
+  return `
+    <div class="place-search${isNew ? '' : ' collapsed'}" data-psearch>
+      ${isNew ? '' : `<button type="button" class="btn secondary block" data-psearch-open>${icon('google', 18)}<span>Fill in from Google</span></button>`}
+      <div class="ps-body">
+        <div class="field"><label for="gq-input"><span>Where do you want to go?</span></label>
+          <div class="ps-input">${icon('search', 18)}
+            <input id="gq-input" type="search" data-gq placeholder="Search restaurants, places, activities" autocomplete="off" autocorrect="off" enterkeyhint="search"></div>
+        </div>
+        <div class="ps-results card" hidden></div>
+        <div class="ps-picked" hidden></div>
+      </div>
+    </div>
+    ${isNew ? '<div class="or-line"><span>or fill in the details yourself</span></div>' : ''}`;
+}
+
+function setSeg(root, name, value) {
+  const b = root.querySelector(`[data-seg="${name}"] .seg[data-value="${value}"]`);
+  if (b && !b.classList.contains('active')) b.click();
+}
+
+function setMenuStatus(form, text, busy = false) {
+  const el = form.querySelector('[data-menu-status]');
+  if (!el) return;
+  el.hidden = !text;
+  el.innerHTML = text ? `${busy ? '<span class="spinner small"></span>' : ''}<span>${esc(text)}</span>` : '';
+}
+
+function lookForMenu(form, website) {
+  const menu = form.querySelector('[name=menu_url]');
+  if (!menu || menu.value.trim()) return;
+  setMenuStatus(form, 'Looking for the menu on their website…', true);
+  const lookup = state.be.findMenu(website).catch(() => null);
+  form.menuLookup = lookup;
+  lookup.then(url => {
+    if (form.menuLookup !== lookup) return;
+    form.menuLookup = null;
+    if (url && !menu.value.trim()) {
+      menu.value = url;
+      setMenuStatus(form, 'Menu found on their website.');
+    } else if (!menu.value.trim()) {
+      setMenuStatus(form, "Couldn't find a menu page. Paste a link if you find one.");
+    } else {
+      setMenuStatus(form, '');
+    }
+  });
+}
+
+function wirePlaceSearch(root) {
+  const box = root.querySelector('[data-psearch]');
+  if (!box) return;
+  const form = root.querySelector('form');
+  const input = box.querySelector('[data-gq]');
+  const results = box.querySelector('.ps-results');
+  const picked = box.querySelector('.ps-picked');
+  const openBtn = box.querySelector('[data-psearch-open]');
+  const FILLED = ['name', 'address', 'website_url', 'menu_url', 'maps_url', 'google_place_id', 'type', 'price_level',
+    'tips', 'google_rating', 'google_rating_count'];
+  let session = newSession();
+  let timer;
+  let ctrl;
+  let items = [];
+  let snapshot = null;
+
+  if (openBtn) {
+    openBtn.addEventListener('click', () => {
+      box.classList.remove('collapsed');
+      openBtn.remove();
+      input.focus();
+    });
+  }
+  const hide = () => { results.hidden = true; results.innerHTML = ''; };
+  const show = html => { results.innerHTML = html; results.hidden = false; };
+  const get = n => (form.querySelector(`[name="${n}"]`) || {}).value || '';
+  const set = (n, v) => {
+    if (n === 'type' || n === 'price_level') { setSeg(form, n, v || ''); return; }
+    const el = form.querySelector(`[name="${n}"]`);
+    if (el) el.value = v || '';
+  };
+
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (q.length < 2) { hide(); return; }
+    timer = setTimeout(async () => {
+      if (ctrl) ctrl.abort();
+      ctrl = new AbortController();
+      try {
+        items = await searchPlaces(q, session, ctrl.signal);
+        if (!items.length) {
+          show('<p class="ps-empty">No matches on Google. Try another spelling, or fill in the details below.</p>');
+          return;
+        }
+        show(items.map((it, i) => `
+          <button type="button" class="ps-item" data-i="${i}">
+            <span class="ps-ic t-${it.type}">${icon(TYPES[it.type].icon, 18)}</span>
+            <span class="ps-text"><b>${esc(it.main)}</b><span>${esc(it.sub)}</span></span>
+          </button>`).join('') + '<p class="ps-attr">Results from Google Maps</p>');
+      } catch (e) {
+        if (e.name === 'AbortError') return;
+        console.warn(e);
+        show(`<p class="ps-empty">${navigator.onLine
+          ? "Google search isn't working right now. You can fill in the details below."
+          : "You're offline. Fill in the details below."}</p>`);
+      }
+    }, 280);
+  });
+
+  results.addEventListener('click', async e => {
+    const b = e.target.closest('[data-i]');
+    if (!b) return;
+    const it = items[Number(b.dataset.i)];
+    hide();
+    input.blur();
+    picked.hidden = false;
+    picked.innerHTML = `<div class="ps-card"><span class="spinner small"></span><span>Getting the details for ${esc(it.main)}…</span></div>`;
+    try {
+      const d = await placeDetails(it.id, session);
+      session = newSession();
+      if (!snapshot) snapshot = Object.fromEntries(FILLED.map(n => [n, get(n)]));
+      set('name', d.name);
+      set('address', d.address);
+      set('website_url', d.website);
+      set('maps_url', d.mapsUrl);
+      set('google_place_id', d.googlePlaceId);
+      set('type', d.type);
+      if (d.price) set('price_level', String(d.price));
+      set('tips', d.tips);
+      set('google_rating', d.rating != null ? String(d.rating) : '');
+      set('google_rating_count', d.ratingCount != null ? String(d.ratingCount) : '');
+      if (snapshot.google_place_id !== d.googlePlaceId) set('menu_url', '');
+      form.menuLookup = null;
+      input.value = '';
+      picked.innerHTML = `
+        <div class="ps-card done">${icon('check', 18)}
+          <span><b>${esc(d.name)}</b> filled in from Google. Check the details below.</span>
+          <button type="button" class="text-btn small" data-ps-undo>Undo</button></div>`;
+      if (d.website && d.type === 'restaurant') lookForMenu(form, d.website);
+      else if (d.type === 'restaurant') setMenuStatus(form, 'Google has no website for this place. Paste a menu link if you find one.');
+      else setMenuStatus(form, '');
+    } catch (err) {
+      console.warn(err);
+      picked.innerHTML = `<div class="ps-card">${icon('close', 18)}<span>Couldn't get the details. Fill them in below.</span></div>`;
+    }
+  });
+
+  picked.addEventListener('click', e => {
+    if (!e.target.closest('[data-ps-undo]') || !snapshot) return;
+    FILLED.forEach(n => set(n, snapshot[n]));
+    snapshot = null;
+    form.menuLookup = null;
+    setMenuStatus(form, '');
+    picked.hidden = true;
+    picked.innerHTML = '';
+    input.focus();
+  });
+}
+
 function placeSheet(place) {
   const isNew = !place;
   const profiles = orderedProfiles();
@@ -973,17 +1156,30 @@ function placeSheet(place) {
     price_level: null,
     wish_note: '',
   };
+  const urlAttrs = 'type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false"';
   const body = `
     <form class="form" autocomplete="off" novalidate>
+      ${placeSearchHtml(isNew)}
       <label class="field"><span>Name</span>
         <input name="name" value="${esc(p.name)}" placeholder="The Olive Tree" maxlength="120" required></label>
       <div class="field"><span>Type</span>${segmented('type', Object.entries(TYPES).map(([k, t]) => [k, t.label]), p.type)}</div>
       ${profiles.length > 1 ? `<div class="field"><span>Whose list</span>${segmented('owner_id', profiles.map(x => [x.id, x.display_name]), p.owner_id)}</div>` : ''}
       <label class="field"><span>Address <em>optional</em></span>
         <input name="address" value="${esc(p.address || '')}" placeholder="12 Long Street, Cape Town" autocomplete="street-address"></label>
+      <label class="field"><span>Website <em>optional</em></span>
+        <input name="website_url" ${urlAttrs} placeholder="website.com" value="${esc(p.website_url || '')}"></label>
+      <div class="field"><label for="menu-url-input"><span>Menu link <em>optional</em></span></label>
+        <input id="menu-url-input" name="menu_url" ${urlAttrs} placeholder="website.com/menu" value="${esc(p.menu_url || '')}">
+        <div class="field-status" data-menu-status hidden></div></div>
+      <label class="field"><span>What to look out for <em>filled in from Google reviews</em></span>
+        <textarea name="tips" rows="3" placeholder="Dishes or things reviewers recommend">${esc(p.tips || '')}</textarea></label>
       <div class="field"><span>Price</span>${segmented('price_level', [['', 'Not sure'], ['1', price(1)], ['2', price(2)], ['3', price(3)], ['4', price(4)]], p.price_level ? String(p.price_level) : '')}</div>
       <label class="field"><span>Note <em>optional</em></span>
         <textarea name="wish_note" rows="3" placeholder="Why you want to go">${esc(p.wish_note || '')}</textarea></label>
+      <input type="hidden" name="maps_url" value="${esc(p.maps_url || '')}">
+      <input type="hidden" name="google_place_id" value="${esc(p.google_place_id || '')}">
+      <input type="hidden" name="google_rating" value="${esc(p.google_rating ?? '')}">
+      <input type="hidden" name="google_rating_count" value="${esc(p.google_rating_count ?? '')}">
       <p class="form-error" hidden></p>
       ${!isNew ? `<button type="button" class="btn danger-ghost block" data-delete>${icon('trash', 18)}<span>Delete place</span></button>` : ''}
     </form>`;
@@ -1008,15 +1204,34 @@ function placeSheet(place) {
         address: String(f.get('address') || '').trim() || null,
         price_level: f.get('price_level') ? Number(f.get('price_level')) : null,
         wish_note: String(f.get('wish_note') || '').trim() || null,
+        website_url: safeUrl(f.get('website_url')) || null,
+        menu_url: safeUrl(f.get('menu_url')) || null,
+        maps_url: String(f.get('maps_url') || '') || null,
+        google_place_id: String(f.get('google_place_id') || '') || null,
+        tips: String(f.get('tips') || '').trim() || null,
+        google_rating: f.get('google_rating') ? Number(f.get('google_rating')) : null,
+        google_rating_count: f.get('google_rating_count') ? Number(f.get('google_rating_count')) : null,
       };
       if (f.has('owner_id')) fields.owner_id = f.get('owner_id');
       else if (isNew) fields.owner_id = p.owner_id;
+      let saved;
       try {
-        await state.be.savePlace(fields, place && place.id);
+        saved = await state.be.savePlace(fields, place && place.id);
       } catch (e) {
         err.textContent = friendlyError(e);
         err.hidden = false;
         return false;
+      }
+      // If the menu search is still running, add the menu link when it finishes.
+      if (!fields.menu_url && form.menuLookup && saved) {
+        form.menuLookup.then(async url => {
+          if (!url) return;
+          try {
+            await state.be.savePlace({ menu_url: url }, saved.id);
+            await refresh();
+            toast('Menu link found and added');
+          } catch { /* the link can be added by hand */ }
+        });
       }
       if (isNew) {
         state.listOwner = fields.owner_id;
@@ -1028,6 +1243,7 @@ function placeSheet(place) {
     },
   });
   wireSegmented(sheet.el);
+  wirePlaceSearch(sheet.el);
   const del = sheet.el.querySelector('[data-delete]');
   if (del) {
     del.addEventListener('click', async () => {
@@ -1554,6 +1770,19 @@ const actions = {
         { label: 'Open in Google Maps', href: googleMapsUrl(p) },
       ],
     });
+  },
+  async 'refresh-tips'(el) {
+    const p = placeById(el.dataset.id);
+    if (!p || !p.google_place_id) return;
+    toast('Checking Google reviews…', { sticky: true });
+    try {
+      const d = await placeDetails(p.google_place_id);
+      await state.be.savePlace({ tips: d.tips, google_rating: d.rating, google_rating_count: d.ratingCount }, p.id);
+      await refresh();
+      toast(d.tips ? 'Updated from Google reviews' : 'Nothing new stood out in the reviews');
+    } catch (e) {
+      toast(friendlyError(e), { error: true });
+    }
   },
   'save-menu'(el) {
     menuSheet(placeById(el.dataset.id));
